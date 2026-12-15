@@ -5,8 +5,6 @@ on:
   pull_request:
   push:
     branches: [main]
-    paths-ignore:
-      - .github/release.json
 
 permissions:
   contents: read
