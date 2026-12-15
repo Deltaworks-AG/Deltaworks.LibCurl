@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <PropertyGroup>
+    <TargetFrameworks>$(HttpFrameworks)</TargetFrameworks>
     <UseAppHost>false</UseAppHost>
     <EnableDefaultContentItems>false</EnableDefaultContentItems>
   </PropertyGroup>

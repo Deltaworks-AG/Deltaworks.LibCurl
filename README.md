@@ -1,10 +1,12 @@
 # Deltaworks.LibCurl
 
-Use upstream libcurl with .NET `HttpClient` for buffered HTTPS requests on Windows x64 and ARM64. The handler can try HTTP/3 over QUIC and fall back to TCP when UDP is blocked. It runs in process. The package contains no browser or command-line executable.
+[**Http on NuGet**](https://www.nuget.org/packages/Deltaworks.LibCurl.Http) · [**Native on NuGet**](https://www.nuget.org/packages/Deltaworks.LibCurl.Native) · [Releases](https://github.com/Deltaworks-AG/Deltaworks.LibCurl/releases) · [Build and test](https://github.com/Deltaworks-AG/Deltaworks.LibCurl/actions/workflows/build.yml)
 
-This independent distribution is maintained by Deltaworks AG. The [curl project](https://curl.se/windows/) provides the original Windows binaries.
+Use HTTP/3 with `HttpClient` on Windows x64 and ARM64. For direct HTTPS connections, libcurl tries QUIC and can fall back to HTTP/2 or HTTP/1.1 over TCP when UDP is blocked. Reuse the client to keep connections available for later requests.
 
-## Quick start
+## Install
+
+For .NET 10 and later, install **one package**. NuGet brings in the native runtime assets automatically.
 
 ```shell
 dotnet add package Deltaworks.LibCurl.Http
@@ -13,39 +15,58 @@ dotnet add package Deltaworks.LibCurl.Http
 ```csharp
 using Deltaworks.LibCurl.Http;
 
-using var client = new HttpClient(new CurlHttpHandler { EnableHttp3 = true });
+using var client = new HttpClient(new CurlHttpHandler());
 using var response = await client.GetAsync("https://curl.se/");
+response.EnsureSuccessStatusCode();
+
 Console.WriteLine($"HTTP/{response.Version} {(int)response.StatusCode}");
 ```
 
-Reuse the client across requests. Each handler owns a libcurl multi handle and its connection cache. The negotiated protocol depends on the server, proxy, network and connections available for reuse.
+The example makes a single call. In a service or desktop application, keep the client alive across calls. See the [runnable sample](https://github.com/Deltaworks-AG/Deltaworks.LibCurl/tree/main/samples/HelloCurl).
 
-| Package | Purpose |
+| Package | When to use it |
 | --- | --- |
-| [Deltaworks.LibCurl.Http](https://www.nuget.org/packages/Deltaworks.LibCurl.Http) | Async handler for .NET 10. Includes the native package transitively. |
-| [Deltaworks.LibCurl.Native](https://www.nuget.org/packages/Deltaworks.LibCurl.Native) | Native `libcurl.dll` assets and redistribution notices for Windows x64 and ARM64. |
+| [Deltaworks.LibCurl.Http](https://www.nuget.org/packages/Deltaworks.LibCurl.Http) | You use `HttpClient` and want an asynchronous HTTPS handler with connection pooling and cancellation. |
+| [Deltaworks.LibCurl.Native](https://www.nuget.org/packages/Deltaworks.LibCurl.Native) | You already have a libcurl binding and need the Windows DLLs and redistribution notices. |
 
-## Behavior and limits
+## What happens when QUIC is blocked?
 
-- Use asynchronous HTTPS requests. Requests with URI credentials, plain HTTP, synchronous sends, browser profiles, cookie storage, automatic redirects, proxy authentication and client certificates are unsupported.
-- Direct requests use libcurl's [HTTP/3 connection race](https://curl.se/libcurl/c/CURLOPT_HTTP_VERSION.html) by default. Set `EnableHttp3 = false` to negotiate HTTP/2 or HTTP/1.1. The handler controls negotiation for non-exact requests. Exact requests support HTTP/1.1 and direct HTTP/3 only.
-- The handler uses `HttpClient.DefaultProxy` by default. For an HTTP or HTTPS proxy it uses TCP. Set `Proxy = null` only when direct connections are intended.
-- TLS verifies the peer and hostname using the Windows trust store via libcurl's native CA option. `CaFile` accepts a fully qualified PEM file for a private CA. TLS is handled by the bundled LibreSSL build.
-- Both request and response bodies are buffered. Each limit defaults to 128 MiB. Adjust `MaxRequestBodyBytes` and `MaxResponseBodyBytes` before use. The response limit applies after automatic decompression. `ResponseHeadersRead` does not enable streaming.
-- Use cancellation tokens and `HttpClient.Timeout` for deadlines. The optional `IdleTimeout` limits periods without body or header progress and defaults to infinite. A failed established connection can still interrupt a call. The handler adds no application-level retries. A missing response does not establish whether the server processed a write.
-- Inspect `CurlHttpHandler.NativeVersion` for native build information. Avoid combining packages that ship different copies of `libcurl.dll`.
+On a new direct connection, libcurl can [race QUIC and TCP](https://curl.se/libcurl/c/CURLOPT_HTTP_VERSION.html). The winning connection carries the request. A later request may reuse an existing connection, so the negotiated version can vary. Inspect `response.Version` to see which protocol served the request.
+
+If an established connection breaks, the current request can still fail. The handler does not automatically retry failed application requests. A missing response does not tell you whether the server processed a write.
+
+## Configure the handler
+
+Set options before sending the first request. Use a cancellation token or `HttpClient.Timeout` for an overall deadline.
+
+| Option | Default | Behavior |
+| --- | --- | --- |
+| `EnableHttp3` | `true` | Set to `false` to negotiate HTTP/2 or HTTP/1.1 over TCP. |
+| `Proxy` | `HttpClient.DefaultProxy` | HTTP and HTTPS proxies use TCP. Set to `null` for direct connections. |
+| `CaFile` | `null` | Uses the Windows trust store by default. Supply an absolute PEM file path for a private CA. |
+| `IdleTimeout` | Infinite | Limits time without header or body progress. |
+| `MaxRequestBodyBytes` and `MaxResponseBodyBytes` | 128 MiB each | Limits buffered request bytes and decoded response bytes. |
+
+### Compatibility and limits
+
+- The handler supports asynchronous HTTPS requests. Both bodies are buffered, including with `ResponseHeadersRead`. Use a streaming handler for large transfers that need incremental reads.
+- For non-exact requests the handler controls protocol negotiation. Exact requests support HTTP/1.1 and direct HTTP/3.
+- Plain HTTP, credentials in URLs, synchronous sends, automatic redirects, cookie storage, client certificates and proxy authentication are unsupported.
+- The bundled LibreSSL build verifies the peer certificate and hostname. Inspect `CurlHttpHandler.NativeVersion` for the loaded library and its features. Avoid combining packages that supply different copies of `libcurl.dll`.
 
 ## Build and test
 
-On a QUIC-capable Windows host with the .NET 10 SDK or later, .NET 10 ASP.NET Core runtime and PowerShell 7.2+, run:
+Use a QUIC-capable Windows host, PowerShell 7.2+, the latest stable .NET SDK (11 or newer) and the ASP.NET Core runtimes for .NET 10 and the current SDK.
 
 ```powershell
 ./build/Test-Packages.ps1
 dotnet run --project samples/HelloCurl -- https://curl.se/
 ```
 
-The script verifies both upstream archives and extracted DLLs, builds NuGet packages into `artifacts/feed`, installs them into a fresh cache, exercises loopback HTTPS and checks framework-dependent publish output for both architectures. The test certificate is scoped to the test client. No machine trust-store changes are required.
+The build targets .NET 10 and the current stable SDK's framework. CI tests both on Windows x64 and ARM64 using the same NuGet files. Tests cover HTTP/3, silently dropped UDP, HTTP/2, HTTP/1.1, cancellation and connection reuse. The loopback test certificate is scoped to the test client.
 
-## Licenses
+## Distribution and updates
 
-Deltaworks code is [MIT licensed](LICENSE). Native components retain their own licenses. Keep the generated redistribution notices with distributed applications. See the [native package documentation](src/Native/README.md) and [pinned upstream hashes](build/upstream.json).
+Deltaworks AG independently packages unmodified binaries from the [curl project's Windows builds](https://curl.se/windows/). The build verifies the downloaded archives and DLLs against [pinned SHA-256 hashes](https://github.com/Deltaworks-AG/Deltaworks.LibCurl/blob/main/build/upstream.json). A weekly check flags new Windows builds for review. Maintainers publish tested packages through [tagged releases](https://github.com/Deltaworks-AG/Deltaworks.LibCurl/blob/main/CONTRIBUTING.md#publishing).
+
+Deltaworks code is [MIT licensed](https://github.com/Deltaworks-AG/Deltaworks.LibCurl/blob/main/LICENSE). Native components retain their own licenses. Include the generated [redistribution notices](https://github.com/Deltaworks-AG/Deltaworks.LibCurl/tree/main/src/Native) with your application.

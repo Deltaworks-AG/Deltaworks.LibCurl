@@ -12,6 +12,12 @@ try {
     $feed = Join-Path $root 'artifacts/feed'
     New-Item -ItemType Directory -Path $feed -Force | Out-Null
     $props = ([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup
+    $targets = dotnet msbuild src/Http/Deltaworks.LibCurl.Http.csproj -getProperty:TargetFrameworks
+    if ($LASTEXITCODE) { throw 'Cannot determine target frameworks' }
+    $frameworks = $targets.Trim().Split(';')
+    if ($frameworks.Count -ne 2 -or $frameworks[0] -ne 'net10.0' -or $frameworks[1] -notmatch '^net\d+\.0$' -or $frameworks[1] -eq $frameworks[0]) {
+        throw "Expected .NET 10 and the current stable framework. Got $targets"
+    }
     $pin = Get-Content build/upstream.json -Raw | ConvertFrom-Json -AsHashtable
     if (!$UseExistingPackages) {
         & ./build/Get-Native.ps1
@@ -28,6 +34,11 @@ try {
         try {
             if (!$zip.GetEntry('README.md')) { throw 'Missing README' }
             if ($zip.Entries.FullName -match '\.(exe|pfx|pem|config|key)$') { throw 'Unexpected package asset' }
+            if ($package -like '*.Http.*') {
+                foreach ($framework in $frameworks) {
+                    if (!$zip.GetEntry("lib/$framework/Deltaworks.LibCurl.Http.dll")) { throw "Missing $framework handler" }
+                }
+            }
             if ($package -like '*.Native.*') {
                 if (!$zip.GetEntry('LICENSES.txt')) { throw 'Missing license file' }
                 foreach ($rid in 'win-x64','win-arm64') {
@@ -42,8 +53,11 @@ try {
         } finally { $zip.Dispose() }
     }
 
-    dotnet run -c Release --project tests/Loopback -p:NuGetAudit=false
-    if ($LASTEXITCODE) { throw 'Loopback checks failed' }
+    foreach ($framework in $frameworks) {
+        Write-Host "Testing the package on $framework"
+        dotnet run -c Release --project tests/Loopback --framework $framework -p:NuGetAudit=false
+        if ($LASTEXITCODE) { throw "Loopback checks failed on $framework" }
+    }
     foreach ($rid in 'win-x64','win-arm64') {
         $output = Join-Path $root "artifacts/sample/$rid"
         dotnet publish samples/HelloCurl -c Release --runtime $rid --self-contained false -o $output -p:NuGetAudit=false
