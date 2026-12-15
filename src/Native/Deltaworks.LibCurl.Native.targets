@@ -1,0 +1,7 @@
+<Project>
+  <ItemGroup>
+    <None Include="$(MSBuildThisFileDirectory)../LICENSES.txt"
+          Link="licenses/Deltaworks.LibCurl.Native/LICENSES.txt"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+</Project>

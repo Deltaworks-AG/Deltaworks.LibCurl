@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Version>$(NativeVersion)</Version>
+    <IsPackable>true</IsPackable>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <PackageLicenseFile>LICENSES.txt</PackageLicenseFile>
+    <Description>Unmodified upstream libcurl for Windows x64 and ARM64 with HTTP/3, HTTP/2 and TLS. Native runtime assets packaged independently by Deltaworks AG.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../artifacts/native/win-x64/libcurl.dll" Pack="true" PackagePath="runtimes/win-x64/native/" />
+    <None Include="../../artifacts/native/win-arm64/libcurl.dll" Pack="true" PackagePath="runtimes/win-arm64/native/" />
+    <None Include="../../artifacts/native/LICENSES.txt" Pack="true" PackagePath="/" />
+    <None Include="../../artifacts/native/BUILD-MANIFEST.txt" Pack="true" PackagePath="/" />
+    <None Include="../../build/upstream.json" Pack="true" PackagePath="/" />
+    <None Include="README.md" Pack="true" PackagePath="/" />
+    <None Include="Deltaworks.LibCurl.Native.targets" Pack="true" PackagePath="buildTransitive/" />
+  </ItemGroup>
+</Project>

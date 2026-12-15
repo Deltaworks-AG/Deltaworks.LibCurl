@@ -1,0 +1,17 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <NativeVersion>8.24.0.1</NativeVersion>
+    <HttpVersion>1.0.0</HttpVersion>
+    <Authors>Deltaworks AG</Authors>
+    <RepositoryUrl>https://github.com/Deltaworks-AG/Deltaworks.LibCurl</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageProjectUrl>$(RepositoryUrl)</PackageProjectUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>libcurl;curl;http;http2;http3;quic;windows;x64;arm64</PackageTags>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+</Project>

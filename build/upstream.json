@@ -1,0 +1,15 @@
+{
+  "build": "8.24.0_1",
+  "targets": {
+    "win-x64": {
+      "suffix": "win64",
+      "archive": "12ebcfb9d525207a0857bebbaa06e7d5864cce0c862ea8b26aaa58ee70698d4a",
+      "library": "c4eb7c87fa30fe72a46bebf14a82a4407b1a3794a4cdb6b687c876ef5f9fbeeb"
+    },
+    "win-arm64": {
+      "suffix": "win64a",
+      "archive": "92f4639b44687f58b60bcb19ab5d96b2464becf765db1fa13c63354e47b9e1fa",
+      "library": "b9afb6d76ac5768084c13dc08455a5300155f3154a4d05cda0239b435d43fedb"
+    }
+  }
+}

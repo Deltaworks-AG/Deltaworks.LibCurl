@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <UseAppHost>false</UseAppHost>
+    <EnableDefaultContentItems>false</EnableDefaultContentItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Deltaworks.LibCurl.Http" Version="[$(HttpVersion)]" />
+  </ItemGroup>
+</Project>
