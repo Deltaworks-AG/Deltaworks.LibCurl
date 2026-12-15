@@ -67,6 +67,6 @@ The build targets .NET 10 and the current stable SDK's framework. CI tests both 
 
 ## Distribution and updates
 
-Deltaworks AG independently packages unmodified binaries from the [curl project's Windows builds](https://curl.se/windows/). The build verifies the downloaded archives and DLLs against [pinned SHA-256 hashes](https://github.com/Deltaworks-AG/Deltaworks.LibCurl/blob/main/build/upstream.json). A weekly check flags new Windows builds for review. Maintainers publish tested packages through [tagged releases](https://github.com/Deltaworks-AG/Deltaworks.LibCurl/blob/main/CONTRIBUTING.md#publishing).
+Deltaworks AG independently packages unmodified binaries from the [curl project's Windows builds](https://curl.se/windows/). The build verifies the downloaded archives and DLLs against [pinned SHA-256 hashes](https://github.com/Deltaworks-AG/Deltaworks.LibCurl/blob/main/build/upstream.json). A daily check opens a pull request for new Windows builds. Merging the update triggers tests on both architectures followed by [publication to NuGet and GitHub](https://github.com/Deltaworks-AG/Deltaworks.LibCurl/blob/main/CONTRIBUTING.md#publishing).
 
 Deltaworks code is [MIT licensed](https://github.com/Deltaworks-AG/Deltaworks.LibCurl/blob/main/LICENSE). Native components retain their own licenses. Include the generated [redistribution notices](https://github.com/Deltaworks-AG/Deltaworks.LibCurl/tree/main/src/Native) with your application.

@@ -1,6 +1,8 @@
 name: Publish packages
 on:
   push:
+    branches: [main]
+    paths: ['build/upstream.json', '.github/workflows/publish.yml', 'build/Get-ReleaseTag.ps1']
     tags: ['v*']
   workflow_dispatch:
 
@@ -12,12 +14,66 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' || github.ref_type == 'tag'
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+    steps:
+      - if: github.ref_type == 'branch'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        name: Validate the release tag or merged update PR
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+              $tag = $env:GITHUB_REF_NAME
+          } else {
+              $pulls = gh api "repos/$env:GITHUB_REPOSITORY/commits/$env:GITHUB_SHA/pulls"
+              if ($LASTEXITCODE) { throw 'Unable to check merged pull requests' }
+              $tag = ./build/Get-ReleaseTag.ps1 -Before $env:BEFORE -After $env:GITHUB_SHA -Repository $env:GITHUB_REPOSITORY -PullRequests ($pulls -join "`n")
+              if (!$tag) { exit 0 }
+          }
+          if ($tag -cnotmatch '^v\d+\.\d+\.\d+$') { throw 'Expected a stable release tag' }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+
   verify:
-    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    needs: plan
+    if: needs.plan.outputs.tag != ''
     uses: ./.github/workflows/build.yml
 
+  tag:
+    needs: [plan, verify]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - if: github.ref_type == 'branch'
+        name: Tag the tested merge commit without moving existing tags
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if ! gh api "repos/$GITHUB_REPOSITORY/git/refs" -X POST -f "ref=refs/tags/$RELEASE_TAG" -f "sha=$GITHUB_SHA" --silent; then
+            existing=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq '.object.sha')
+            [[ "$existing" == "$GITHUB_SHA" ]]
+          fi
+
   publish:
-    needs: verify
+    needs: [plan, tag]
+    env:
+      RELEASE_TAG: ${{ needs.plan.outputs.tag }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release
@@ -36,8 +92,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          test -f "packages/Deltaworks.LibCurl.Http.${GITHUB_REF_NAME#v}.nupkg"
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test -f "packages/Deltaworks.LibCurl.Http.${RELEASE_TAG#v}.nupkg"
           files=(packages/Deltaworks.LibCurl.Native.*.nupkg)
           test "${#files[@]}" -eq 1
           test -f "${files[0]}"
@@ -65,7 +121,7 @@ jobs:
           INCLUDE_NATIVE: ${{ steps.packages.outputs.include_native }}
         run: |
           set -euo pipefail
-          packages=("packages/Deltaworks.LibCurl.Http.${GITHUB_REF_NAME#v}.nupkg")
+          packages=("packages/Deltaworks.LibCurl.Http.${RELEASE_TAG#v}.nupkg")
           if [[ "$INCLUDE_NATIVE" == true ]]; then
             packages=(packages/Deltaworks.LibCurl.Native.*.nupkg "${packages[@]}")
           fi
@@ -74,7 +130,9 @@ jobs:
           done
 
   release:
-    needs: publish
+    needs: [plan, publish]
+    env:
+      RELEASE_TAG: ${{ needs.plan.outputs.tag }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -90,10 +148,10 @@ jobs:
           INCLUDE_NATIVE: ${{ needs.publish.outputs.include_native }}
         run: |
           set -euo pipefail
-          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             assets=(packages/Deltaworks.LibCurl.Http.*.nupkg)
             if [[ "$INCLUDE_NATIVE" == true ]]; then
               assets+=(packages/Deltaworks.LibCurl.Native.*.nupkg)
             fi
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Deltaworks.LibCurl $GITHUB_REF_NAME" --generate-notes "${assets[@]}"
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Deltaworks.LibCurl $RELEASE_TAG" --generate-notes "${assets[@]}"
           fi

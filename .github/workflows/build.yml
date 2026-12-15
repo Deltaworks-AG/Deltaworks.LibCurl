@@ -22,6 +22,9 @@ jobs:
           dotnet-version: |
             10.0.x
             latest
+      - name: Test curl update and release checks
+        shell: pwsh
+        run: ./build/Test-CurlUpdate.ps1
       - name: Verify upstream archives, pack, and test on x64
         shell: pwsh
         run: ./build/Test-Packages.ps1

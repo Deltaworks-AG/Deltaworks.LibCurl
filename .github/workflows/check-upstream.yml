@@ -1,33 +1,66 @@
 name: Check upstream curl
 on:
   schedule:
-    - cron: '17 6 * * 1'
+    - cron: '17 6 * * *'
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['build/Update-Curl.ps1', '.github/workflows/check-upstream.yml']
+
 permissions:
   contents: read
-  issues: write
+
+concurrency: curl-for-windows
+
 jobs:
-  check:
+  update:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Report a new Windows release for review
+      - name: Rehearse the update and release checks offline
+        shell: pwsh
+        run: ./build/Test-CurlUpdate.ps1
+      - name: Verify both Windows downloads and update package versions
+        shell: pwsh
+        run: ./build/Update-Curl.ps1
+      - name: Open one review per build
         env:
           GH_TOKEN: ${{ github.token }}
-        shell: pwsh
+        shell: bash
         run: |
-          $current = (Get-Content build/upstream.json -Raw | ConvertFrom-Json).build
-          $page = Invoke-WebRequest https://curl.se/windows/
-          $match = [regex]::Match($page.Content, 'dl-(\d+\.\d+\.\d+_\d+)/curl-')
-          if (!$match.Success) { throw 'Unable to parse upstream release page' }
-          $latest = $match.Groups[1].Value
-          if ($latest -eq $current) { Write-Host "Already on $current"; exit 0 }
-          $title = "Review curl for Windows $latest"
-          $existing = gh issue list --state all --search "in:title $title" --json title | ConvertFrom-Json
-          if ($LASTEXITCODE) { throw 'Issue lookup failed' }
-          if ($existing.title -notcontains $title) {
-            gh issue create --title $title --body "Compare $current with $latest at https://curl.se/windows/. Verify archive hashes, native binaries, security advisories and redistribution notices before changing build/upstream.json."
-          }
+          set -euo pipefail
+          if git diff --quiet -- build/upstream.json Directory.Build.props; then exit 0; fi
+          build=$(jq -er '.build' build/upstream.json)
+          branch="codex/curl-$build"
+          existing=$(gh pr list --base main --head "$branch" --state all --json number --jq '.[0].number // empty')
+          if [[ -n "$existing" ]]; then
+            echo "Already proposed in #$existing"
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -c "$branch"
+          git add -- build/upstream.json Directory.Build.props
+          git commit -m "Update curl for Windows to $build"
+          if git ls-remote --exit-code origin "refs/heads/$branch" >/dev/null; then
+            # A previous push can survive a failed PR creation. Never overwrite edits.
+            git fetch origin "refs/heads/$branch"
+            git diff --exit-code FETCH_HEAD HEAD
+          else
+            git push origin "HEAD:refs/heads/$branch"
+          fi
+          {
+            echo "Review [curl for Windows](https://curl.se/windows/) $build and [upstream advisories](https://curl.se/docs/security.html)."
+            echo
+            echo "Both Windows ZIP hashes matched curl.se. The DLL hashes below were computed without executing the binaries."
+            echo
+            jq -r '.targets | to_entries[] | "- \(.key) archive \(.value.archive) · DLL \(.value.library)"' build/upstream.json
+            echo
+            echo "Check the license notices and CI results. Merging into main releases both packages after x64 and ARM64 tests pass."
+          } > "$RUNNER_TEMP/curl-review.md"
+          gh pr create --base main --head "$branch" --title "Update curl for Windows to $build" --body-file "$RUNNER_TEMP/curl-review.md"
