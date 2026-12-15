@@ -17,6 +17,7 @@ namespace Deltaworks.LibCurl.Http
             NoBody = 44, PostFieldSize = 60, HttpVersion = 84, SslOptions = 216, ProxySslOptions = 261,
             Url = 10002, Proxy = 10004, NoProxy = 10177, HttpHeader = 10023, CustomRequest = 10036,
             CaInfo = 10065, AcceptEncoding = 10102, CopyPostFields = 10165,
+            Upload = 46, InFileSizeLarge = 30115, ReadFunction = 20012, SuppressConnectHeaders = 265,
             WriteFunction = 20011, HeaderFunction = 20079,
         }
 
@@ -63,6 +64,8 @@ namespace Deltaworks.LibCurl.Http
         [DllImport(Library)] private static extern int curl_global_init(int flags);
         [DllImport(Library)] private static extern IntPtr curl_easy_strerror(int code);
         [DllImport(Library)] internal static extern IntPtr curl_easy_init();
+        [DllImport(Library)] internal static extern int curl_easy_pause(IntPtr easy, int mask);
+        [DllImport(Library, EntryPoint = "curl_easy_setopt")] internal static extern int Set(IntPtr easy, Option option, long value);
         [DllImport(Library)] internal static extern void curl_easy_cleanup(IntPtr easy);
         [DllImport(Library, EntryPoint = "curl_easy_getinfo")] internal static extern int GetSize(IntPtr easy, int info, out long bytes);
         [DllImport(Library)] internal static extern int curl_easy_getinfo(IntPtr easy, Info info, out int value);

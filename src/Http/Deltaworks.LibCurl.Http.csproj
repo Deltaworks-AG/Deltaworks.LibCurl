@@ -4,7 +4,7 @@
     <Version>$(HttpVersion)</Version>
     <IsPackable>true</IsPackable>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <Description>Asynchronous .NET HttpMessageHandler for Windows x64 and ARM64 using upstream libcurl. HTTP/3 with TCP fallback, connection reuse and cancellation for buffered HTTPS APIs.</Description>
+    <Description>Asynchronous .NET HttpMessageHandler for Windows x64 and ARM64 using upstream libcurl. HTTP/3 with TCP fallback, connection reuse and cancellation for buffered and streaming HTTPS APIs.</Description>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <DebugType>embedded</DebugType>
   </PropertyGroup>

@@ -9,7 +9,7 @@ using static Deltaworks.LibCurl.Http.CurlNative;
 
 namespace Deltaworks.LibCurl.Http
 {
-    /// <summary>Asynchronous handler for buffered HTTPS calls using a shared libcurl connection pool.</summary>
+    /// <summary>Asynchronous handler for buffered and streaming HTTPS calls using a shared libcurl connection pool.</summary>
     /// <remarks>Reuse an instance across requests. Dispose it with its owning HttpClient.</remarks>
     public sealed class CurlHttpHandler : HttpMessageHandler
     {
@@ -38,7 +38,16 @@ namespace Deltaworks.LibCurl.Http
         /// <summary>Maximum decoded response size in bytes. Defaults to 128 MiB.</summary>
         public int MaxResponseBodyBytes { get; init; } = 128 * 1024 * 1024;
 
-        /// <summary>Maximum buffered request size in bytes. Defaults to 128 MiB.</summary>
+        /// <summary>Per-request override for IdleTimeout, including Timeout.InfiniteTimeSpan.</summary>
+        public static HttpRequestOptionsKey<TimeSpan> RequestIdleTimeout { get; } = new("Deltaworks.LibCurl.IdleTimeout");
+
+        /// <summary>Stream the request body. Defaults to true for StreamContent and MultipartContent.</summary>
+        public static HttpRequestOptionsKey<bool> StreamRequest { get; } = new("Deltaworks.LibCurl.StreamRequest");
+
+        /// <summary>Expose a live response stream after headers. Use with ResponseHeadersRead and dispose the response.</summary>
+        public static HttpRequestOptionsKey<bool> StreamResponse { get; } = new("Deltaworks.LibCurl.StreamResponse");
+
+        /// <summary>Maximum request size in bytes. Defaults to 128 MiB.</summary>
         public int MaxRequestBodyBytes { get; init; } = 128 * 1024 * 1024;
 
         /// <inheritdoc/>
@@ -48,7 +57,8 @@ namespace Deltaworks.LibCurl.Http
             var uri = request.RequestUri;
             if (uri == null || !uri.IsAbsoluteUri || uri.Scheme != Uri.UriSchemeHttps || uri.UserInfo.Length != 0)
                 throw new NotSupportedException("Expected an absolute HTTPS URI without credentials.");
-            if (this.IdleTimeout != Timeout.InfiniteTimeSpan && this.IdleTimeout <= TimeSpan.Zero)
+            var idle = request.Options.TryGetValue(RequestIdleTimeout, out var timeout) ? timeout : this.IdleTimeout;
+            if (idle != Timeout.InfiniteTimeSpan && idle <= TimeSpan.Zero)
                 throw new InvalidOperationException("IdleTimeout must be positive or infinite.");
             if (this.MaxRequestBodyBytes < 0 || this.MaxResponseBodyBytes < 0)
                 throw new InvalidOperationException("Body size limits must be nonnegative.");
@@ -58,14 +68,18 @@ namespace Deltaworks.LibCurl.Http
                 throw new NotSupportedException("Proxy authentication is unsupported.");
 
             byte[]? payload = null;
-            if (request.Content is { } content)
+            bool stream = request.Options.TryGetValue(StreamRequest, out bool value)
+                ? value : request.Content is StreamContent or MultipartContent;
+            if (request.Content?.Headers.ContentLength > this.MaxRequestBodyBytes)
+                throw new HttpRequestException("Request body too large.");
+            if (!stream && request.Content is { } content)
             {
                 await content.LoadIntoBufferAsync(this.MaxRequestBodyBytes, cancellationToken).ConfigureAwait(false);
                 payload = await content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
                 if (payload.Length > this.MaxRequestBodyBytes) throw new HttpRequestException("Request body too large.");
             }
             cancellationToken.ThrowIfCancellationRequested();
-            var transfer = new CurlTransfer(request, cancellationToken, this);
+            var transfer = new CurlTransfer(request, cancellationToken, this, idle);
             lock (this.gate)
             {
                 ObjectDisposedException.ThrowIf(this.disposed, this);
@@ -102,7 +116,7 @@ namespace Deltaworks.LibCurl.Http
             base.Dispose(disposing);
         }
 
-        private void Wake()
+        internal void Wake()
         {
             lock (this.gate)
             {
@@ -133,8 +147,13 @@ namespace Deltaworks.LibCurl.Http
                     // One worker owns all easy handles. Only wakeup may run concurrently.
                     foreach (var transfer in this.active.Values)
                     {
-                        if (transfer.Token.IsCancellationRequested) this.Finish(transfer, 0);
-                        else if (transfer.IsStalled()) this.Finish(transfer, 28); // CURLE_OPERATION_TIMEDOUT
+                        if (transfer.Token.IsCancellationRequested || transfer.Abandoned) this.Finish(transfer, 42);
+                        else
+                        {
+                            int result = transfer.Resume();
+                            if (result != 0) this.Finish(transfer, result);
+                            else if (transfer.IsStalled()) this.Finish(transfer, 28); // CURLE_OPERATION_TIMEDOUT
+                        }
                     }
 
                     CheckMulti(curl_multi_perform(this.multi, out _));
@@ -198,12 +217,11 @@ namespace Deltaworks.LibCurl.Http
             this.active.Remove(transfer.Easy);
             try
             {
-                if (transfer.Token.IsCancellationRequested) transfer.Completion.TrySetCanceled(transfer.Token);
-                else transfer.Completion.TrySetResult(transfer.Result(result));
+                transfer.Complete(result);
             }
             catch (Exception error)
             {
-                transfer.Completion.TrySetException(error);
+                transfer.Fail(error);
             }
             finally
             {
@@ -213,8 +231,7 @@ namespace Deltaworks.LibCurl.Http
 
         private static void Fail(CurlTransfer transfer, Exception error)
         {
-            if (transfer.Token.IsCancellationRequested) transfer.Completion.TrySetCanceled(transfer.Token);
-            else transfer.Completion.TrySetException(error);
+            transfer.Fail(error);
             transfer.Dispose();
         }
 

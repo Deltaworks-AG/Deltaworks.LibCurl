@@ -45,11 +45,28 @@ Set options before sending the first request. Use a cancellation token or `HttpC
 | `Proxy` | `HttpClient.DefaultProxy` | HTTP and HTTPS proxies use TCP. Set to `null` for direct connections. |
 | `CaFile` | `null` | Uses the Windows trust store by default. Supply an absolute PEM file path for a private CA. |
 | `IdleTimeout` | Infinite | Limits time without header or body progress. |
-| `MaxRequestBodyBytes` and `MaxResponseBodyBytes` | 128 MiB each | Limits buffered request bytes and decoded response bytes. |
+| `MaxRequestBodyBytes` and `MaxResponseBodyBytes` | 128 MiB each | Limits total request bytes and decoded response bytes, including streamed transfers. |
+
+### Stream uploads and downloads
+
+`StreamContent` and `MultipartContent` (including `MultipartFormDataContent`) upload incrementally by default. For custom `HttpContent`, set `request.Options.Set(CurlHttpHandler.StreamRequest, true)`. Set it to `false` to buffer an upload before sending. Keep the upload source open until the request completes.
+
+Responses are buffered by default. For incremental reads, opt in and use `ResponseHeadersRead`. Dispose the response even if you stop reading early. Pass a cancellation token when reading, since the client timeout ends at the headers in this mode.
+
+```csharp
+using var request = new HttpRequestMessage(HttpMethod.Get, url);
+request.Options.Set(CurlHttpHandler.RequestIdleTimeout, TimeSpan.FromMinutes(2));
+request.Options.Set(CurlHttpHandler.StreamResponse, true);
+using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+response.EnsureSuccessStatusCode();
+await response.Content.CopyToAsync(destination, cancellationToken);
+```
+
+The idle override applies only to this request. Set it to `Timeout.InfiniteTimeSpan` to disable idle detection. A slow reader can pause the download without holding up unrelated transfers. A stream can fail after the headers arrive, so finish reading before treating a download as complete. Increase the byte limits explicitly for transfers above 128 MiB.
 
 ### Compatibility and limits
 
-- The handler supports asynchronous HTTPS requests. Both bodies are buffered, including with `ResponseHeadersRead`. Use a streaming handler for large transfers that need incremental reads.
+- The handler supports asynchronous HTTPS requests.
 - For non-exact requests the handler controls protocol negotiation. Exact requests support HTTP/1.1 and direct HTTP/3.
 - Plain HTTP, credentials in URLs, synchronous sends, automatic redirects, cookie storage, client certificates and proxy authentication are unsupported.
 - The bundled LibreSSL build verifies the peer certificate and hostname. Inspect `CurlHttpHandler.NativeVersion` for the loaded library and its features. Avoid combining packages that supply different copies of `libcurl.dll`.

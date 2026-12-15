@@ -57,6 +57,9 @@ async Task Run(HttpProtocols protocols, Version expected, bool dropUdp = false)
     await using var app = builder.Build();
     var hits = new ConcurrentDictionary<string, int>();
     var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var uploadStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var releaseBody = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var transfer = RandomNumberGenerator.GetBytes(8 * 1024 * 1024);
     app.Run(async ctx =>
     {
         var path = ctx.Request.Path.Value!;
@@ -70,6 +73,43 @@ async Task Run(HttpProtocols protocols, Version expected, bool dropUdp = false)
         {
             if (path == "/cancel") received.TrySetResult();
             await Task.Delay(5000, ctx.RequestAborted);
+            return;
+        }
+        if (path == "/slow-save")
+        {
+            await ctx.Request.Body.CopyToAsync(Stream.Null);
+            await Task.Delay(1800, ctx.RequestAborted);
+            return;
+        }
+        if (path == "/multipart")
+        {
+            var form = await ctx.Request.ReadFormAsync(ctx.RequestAborted);
+            await using var file = form.Files["file"]!.OpenReadStream();
+            await ctx.Response.Body.WriteAsync(await SHA256.HashDataAsync(file));
+            return;
+        }
+        if (path is "/upload" or "/abort-upload")
+        {
+            var firstByte = new byte[1];
+            await ctx.Request.Body.ReadExactlyAsync(firstByte);
+            if (path == "/abort-upload") { ctx.Abort(); return; }
+            uploadStarted.TrySetResult();
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            hash.AppendData(firstByte);
+            var buffer = new byte[65536];
+            while (await ctx.Request.Body.ReadAsync(buffer) is int count && count != 0)
+                hash.AppendData(buffer, 0, count);
+            await ctx.Response.Body.WriteAsync(hash.GetHashAndReset());
+            return;
+        }
+        if (path is "/stream" or "/interrupt" or "/abandon")
+        {
+            ctx.Response.ContentLength = transfer.Length;
+            await ctx.Response.Body.WriteAsync(transfer.AsMemory(0, 1024));
+            await ctx.Response.Body.FlushAsync();
+            if (path == "/interrupt") { ctx.Abort(); return; }
+            if (path == "/stream") await releaseBody.Task.WaitAsync(ctx.RequestAborted);
+            await ctx.Response.Body.WriteAsync(transfer.AsMemory(1024), ctx.RequestAborted);
             return;
         }
         if (path == "/status") ctx.Response.StatusCode = 503;
@@ -112,6 +152,39 @@ async Task Run(HttpProtocols protocols, Version expected, bool dropUdp = false)
     using var status = await client.GetAsync("status");
     Check(status.StatusCode == HttpStatusCode.ServiceUnavailable, "HTTP error response");
 
+    using var streaming = Create(max: transfer.Length);
+    var digest = SHA256.HashData(transfer);
+    using var multipart = new MultipartFormDataContent();
+    multipart.Add(new StreamContent(new MemoryStream(transfer)), "file", "test.bin");
+    using var uploaded = await streaming.PostAsync("multipart", multipart);
+    Check(uploaded.Version == expected && (await uploaded.Content.ReadAsByteArrayAsync()).SequenceEqual(digest), "multipart content");
+
+    // The source refuses to send its second block until Kestrel confirms the first one.
+    using var source = new GatedContent(transfer, uploadStarted.Task);
+    using var upload = new HttpRequestMessage(HttpMethod.Put, "upload") { Content = source };
+    upload.Options.Set(CurlHttpHandler.StreamRequest, true);
+    using var sent = await streaming.SendAsync(upload);
+    Check((await sent.Content.ReadAsByteArrayAsync()).SequenceEqual(digest), "incremental upload");
+
+    using var get = new HttpRequestMessage(HttpMethod.Get, "stream");
+    get.Options.Set(CurlHttpHandler.StreamResponse, true);
+    using var live = await streaming.SendAsync(get, HttpCompletionOption.ResponseHeadersRead);
+    Check(live.Version == expected && live.IsSuccessStatusCode, "stream headers");
+    await using var stream = await live.Content.ReadAsStreamAsync();
+    var prefix = new byte[1024];
+    await stream.ReadExactlyAsync(prefix).AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+    releaseBody.TrySetResult();
+    await Task.Delay(100);
+    using var parallel = await streaming.GetAsync("parallel");
+    Check(parallel.IsSuccessStatusCode, "slow reader does not block pump");
+    using var sinkBody = new MemoryStream();
+    sinkBody.Write(prefix);
+    await stream.CopyToAsync(sinkBody).WaitAsync(TimeSpan.FromSeconds(10));
+    Check(transfer.SequenceEqual(sinkBody.ToArray()), "streamed response integrity");
+    using var abandon = new HttpRequestMessage(HttpMethod.Get, "abandon");
+    abandon.Options.Set(CurlHttpHandler.StreamResponse, true);
+    (await streaming.SendAsync(abandon, HttpCompletionOption.ResponseHeadersRead)).Dispose();
+
     if (expected == HttpVersion.Version30)
     {
         using var untrusted = new HttpClient(new CurlHttpHandler { Proxy = null });
@@ -123,6 +196,16 @@ async Task Run(HttpProtocols protocols, Version expected, bool dropUdp = false)
         await Fails(() => small.GetAsync("gzip?limited"), "too large");
         using var shortIdle = Create(idle: 500);
         await Fails(() => shortIdle.GetAsync("stall"), "(28)");
+        using var save = new HttpRequestMessage(HttpMethod.Post, "slow-save") { Content = new StringContent("{}") };
+        save.Options.Set(CurlHttpHandler.RequestIdleTimeout, TimeSpan.FromSeconds(5));
+        using var slow = await shortIdle.SendAsync(save);
+        Check(slow.IsSuccessStatusCode, "per-request idle override");
+        using var interrupted = new HttpRequestMessage(HttpMethod.Get, "interrupt");
+        interrupted.Options.Set(CurlHttpHandler.StreamResponse, true);
+        await Fails(() => streaming.SendAsync(interrupted), "libcurl");
+        await Fails(() => streaming.PostAsync("abort-upload", new StreamContent(new MemoryStream(transfer))), "libcurl");
+        using var after = await streaming.GetAsync("after-abort");
+        Check(after.IsSuccessStatusCode, "pump survived interrupted transfers");
 
         using var cts = new CancellationTokenSource();
         using var empty = new ByteArrayContent([]);
@@ -153,4 +236,15 @@ static async Task Fails(Func<Task<HttpResponseMessage>> call, string expected)
     try { using var response = await call(); }
     catch (HttpRequestException ex) when (ex.ToString().Contains(expected, StringComparison.OrdinalIgnoreCase)) { return; }
     throw new InvalidOperationException($"Expected transport failure containing {expected}");
+}
+
+sealed class GatedContent(byte[] bytes, Task ready) : HttpContent
+{
+    protected override bool TryComputeLength(out long length) { length = 0; return false; }
+    protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+    {
+        await stream.WriteAsync(bytes.AsMemory(0, 65536));
+        await ready.WaitAsync(TimeSpan.FromSeconds(4));
+        await stream.WriteAsync(bytes.AsMemory(65536));
+    }
 }
