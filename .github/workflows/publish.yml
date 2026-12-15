@@ -21,6 +21,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release
+    outputs:
+      include_native: ${{ steps.packages.outputs.include_native }}
     permissions:
       id-token: write
       contents: read
@@ -30,6 +32,7 @@ jobs:
           name: packages
           path: packages
       - name: Check release tag and package IDs
+        id: packages
         shell: bash
         run: |
           set -euo pipefail
@@ -39,6 +42,18 @@ jobs:
           test "${#files[@]}" -eq 1
           test -f "${files[0]}"
           sha256sum packages/*.nupkg
+          native=${files[0]##*/}
+          version=${native#Deltaworks.LibCurl.Native.}
+          version=${version%.nupkg}
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          url="https://api.nuget.org/v3-flatcontainer/deltaworks.libcurl.native/$version/${native,,}"
+          status=$(curl -sSIL --retry 3 -o /dev/null -w '%{http_code}' "$url")
+          case "$status" in
+            200) echo "Reusing Native $version from NuGet.org"
+                 echo "include_native=false" >> "$GITHUB_OUTPUT" ;;
+            404) echo "include_native=true" >> "$GITHUB_OUTPUT" ;;
+            *)   echo "Could not check Native $version (HTTP $status)" >&2; exit 1 ;;
+          esac
       - uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1
         id: login
         with:
@@ -47,9 +62,14 @@ jobs:
         shell: bash
         env:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+          INCLUDE_NATIVE: ${{ steps.packages.outputs.include_native }}
         run: |
           set -euo pipefail
-          for package in packages/Deltaworks.LibCurl.Native.*.nupkg "packages/Deltaworks.LibCurl.Http.${GITHUB_REF_NAME#v}.nupkg"; do
+          packages=("packages/Deltaworks.LibCurl.Http.${GITHUB_REF_NAME#v}.nupkg")
+          if [[ "$INCLUDE_NATIVE" == true ]]; then
+            packages=(packages/Deltaworks.LibCurl.Native.*.nupkg "${packages[@]}")
+          fi
+          for package in "${packages[@]}"; do
             dotnet nuget push "$package" --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY" --skip-duplicate
           done
 
@@ -67,8 +87,13 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          INCLUDE_NATIVE: ${{ needs.publish.outputs.include_native }}
         run: |
           set -euo pipefail
           if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Deltaworks.LibCurl $GITHUB_REF_NAME" --generate-notes packages/*.nupkg
+            assets=(packages/Deltaworks.LibCurl.Http.*.nupkg)
+            if [[ "$INCLUDE_NATIVE" == true ]]; then
+              assets+=(packages/Deltaworks.LibCurl.Native.*.nupkg)
+            fi
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Deltaworks.LibCurl $GITHUB_REF_NAME" --generate-notes "${assets[@]}"
           fi
