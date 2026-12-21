@@ -3,8 +3,8 @@
     <MinimumFramework>net10.0</MinimumFramework>
     <CurrentFramework>net$(BundledNETCoreAppTargetFrameworkVersion)</CurrentFramework>
     <HttpFrameworks>$(MinimumFramework);$(CurrentFramework)</HttpFrameworks>
-    <NativeVersion>8.24.0.1</NativeVersion>
-    <HttpVersion>1.1.0</HttpVersion>
+    <NativeVersion>8.24.0.3</NativeVersion>
+    <HttpVersion>1.1.1</HttpVersion>
     <Authors>Deltaworks AG</Authors>
     <RepositoryUrl>https://github.com/Deltaworks-AG/Deltaworks.LibCurl</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
