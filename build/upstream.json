@@ -1,15 +1,15 @@
 {
-  "build": "8.24.0_1",
+  "build": "8.24.0_4",
   "targets": {
     "win-x64": {
       "suffix": "win64",
-      "archive": "12ebcfb9d525207a0857bebbaa06e7d5864cce0c862ea8b26aaa58ee70698d4a",
-      "library": "c4eb7c87fa30fe72a46bebf14a82a4407b1a3794a4cdb6b687c876ef5f9fbeeb"
+      "archive": "0dde57adcdb805c3eb0a1200d944527c19c16bddc84c5465ce3efdad7b4e4064",
+      "library": "cafcedad29f87d7f8da95ff4d1a4e86eafcee02d94131bcdc04465c3a8a58254"
     },
     "win-arm64": {
       "suffix": "win64a",
-      "archive": "92f4639b44687f58b60bcb19ab5d96b2464becf765db1fa13c63354e47b9e1fa",
-      "library": "b9afb6d76ac5768084c13dc08455a5300155f3154a4d05cda0239b435d43fedb"
+      "archive": "9dd5a3caeb2cebcd59163bb2d9e485861abf11e78b9900ac853a23d30072cb6a",
+      "library": "2a2ddefe32eff112d545b05e94f7eaf4f692dba4a606908ccb712ae0f3ca6723"
     }
   }
 }
